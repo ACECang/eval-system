@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+venv*/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+flask_stdout.log
+flask_stderr.log
+
+# Uploads (user runtime data)
+uploads/*
+!uploads/.gitkeep
+
+# Data logs (runtime generated)
+data/logs/*
+!data/logs/.gitkeep
+data/reports/*
+!data/reports/.gitkeep
+data/scores/*
+!data/scores/.gitkeep
+
+# RAG data (runtime generated, can be large)
+data/rag/*/chunks.json
+data/rag/*/doc_meta.json
+
+# Environment variables
+.env
