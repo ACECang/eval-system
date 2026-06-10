@@ -731,7 +731,37 @@ def _normalize_scenario(case: dict) -> dict:
     
     关键：完整传递 case 中的 dialogue 脚本、验证点、预期行为等字段，
     确保模拟器能按预设的分支场景精确生成对话。
+    
+    转换逻辑：
+    - 如果用例有 dialogue 字段（旧格式），直接使用
+    - 如果用例有 user_inputs + expected_ai_responses（新四步法格式），
+      自动转换为 dialogue 脚本：AI先说→用户回→AI说→用户回...
     """
+    # ── 核心：将 user_inputs/expected_ai_responses 转换为 dialogue 脚本 ──
+    dialogue = case.get("dialogue", [])
+    if not dialogue:
+        user_inputs = case.get("user_inputs", [])
+        expected_ai = case.get("expected_ai_responses", [])
+        if user_inputs and expected_ai:
+            # 格式：AI先开口（expected_ai[0]），用户回应（user_inputs[0]），
+            #       AI再说（expected_ai[1]），用户回应（user_inputs[1]）...
+            # 确保交替排列：ai, user, ai, user...
+            dialogue = []
+            max_len = max(len(user_inputs), len(expected_ai))
+            for idx in range(max_len):
+                # AI 说话
+                if idx < len(expected_ai):
+                    dialogue.append({
+                        "speaker": "ai",
+                        "content": expected_ai[idx]
+                    })
+                # 用户回应
+                if idx < len(user_inputs):
+                    dialogue.append({
+                        "speaker": "user",
+                        "content": user_inputs[idx]
+                    })
+
     return {
         # 基础标识
         "scene_name": case.get("case_title") or case.get("case_name") or case.get("scenario_name") or case.get("scene_name", "未命名"),
@@ -746,7 +776,7 @@ def _normalize_scenario(case: dict) -> dict:
         "expected_direction": case.get("expected_behavior") or case.get("dialogue_flow_hint", ""),
         "difficulty": case.get("difficulty", "medium"),
         # 核心：对话脚本（逐轮引导）
-        "dialogue": case.get("dialogue", []),
+        "dialogue": dialogue,
         # 验证与行为预期
         "verification_point": case.get("verification_point", ""),
         "expected_behavior": case.get("expected_behavior", ""),

@@ -203,29 +203,47 @@ class BenchmarkEngine:
     def _build_outlines_prompt(self, prompt_text: str, role_config: Dict, num_chapters: int) -> str:
         role_name = role_config.get("name", "")
         role_domain = role_config.get("domain", "")
-        return f"""你是一名顶级测试架构师。请为以下 Prompt 规划 {num_chapters} 个测试章节大纲。
+        return f"""你是一名专精对话系统的测试架构师。你的任务是把以下 Prompt 当作状态机来读，按照分支路径来规划测试章节。
 
+## 核心原则
+每个章节对应 Prompt 中一组相关的规则/分支，章节内的 key_points 必须指向 Prompt 中具体的、可触发的规则条目。
+
+## 你的工作步骤
+1. 通读 Prompt，识别所有状态节点（开场、确认身份、介绍产品、处理拒绝、结束语等）
+2. 识别所有分支判断（每个"如果/当/若"都是一个分支）
+3. 识别所有拦截/打断规则（拒绝词、特殊身份、异常情况）
+4. 按照"一个章节覆盖一组相关分支"的原则组织为 {num_chapters} 个章节
+5. 最后一章专门留给"误判/对抗"——构造接近触发但不该触发的场景
+
+## 章节规划原则
+- 章节标题要具体到这组分支的主题（如"首次拒绝的9种触发词覆盖"而非泛泛的"异常处理"）
+- key_points 必须引用 Prompt 中的具体规则/触发词/条件，不能是抽象描述
+- estimated_cases 根据该组规则的分支数量估算（触发词多就多测几个）
+
+## 被分析的 Prompt
 角色: {role_name} | 领域: {role_domain}
 
-Prompt:
 ```
 {prompt_text}
 ```
 
-请规划 {num_chapters} 个测试章节，按主题覆盖：正常流程、异常分支、边界条件、冲突场景、误判风险等。
-
-输出纯 JSON 数组（从 [ 开始，无代码块标记）：
+## 输出要求
+输出纯 JSON 数组（从 [ 开始，无代码块标记，无解释文字）：
 [
   {{
     "chapter_id": "ch1",
-    "title": "章节名称（中文）",
-    "description": "测试重点",
-    "key_points": ["测试点1", "测试点2"],
+    "title": "章节名称（中文，具体到测什么分支）",
+    "description": "测试重点：这组规则的核心逻辑是什么",
+    "key_points": ["Prompt中的具体规则/触发条件1", "Prompt中的具体规则/触发条件2"],
     "estimated_cases": 4
   }}
 ]
-【强制要求】输出语言必须是中文，所有字符串值（title/description/key_points/case_title 等）必须100%使用中文书写，禁止任何英文字母、英文单词、英文标点。凡包含英文字母的输出视为无效。
-key_points 要具体可测试，estimated_cases 在 3-8 之间。只输出 JSON，不要任何解释文字。"""
+
+【强制约束】
+1. 所有字段内容必须100%中文
+2. key_points 必须可追溯到 Prompt 原文中的具体规则，不能是泛泛的描述
+3. estimated_cases 在 3-8 之间
+4. 只输出 JSON，不要任何解释文字"""
 
     def _build_cases_for_chapter_prompt(self, prompt_text: str, role_config: Dict,
                                         chapter: Dict, max_cases: int) -> str:
@@ -234,31 +252,79 @@ key_points 要具体可测试，estimated_cases 在 3-8 之间。只输出 JSON�
         ch_name = chapter.get("title", chapter.get("name", ""))
         ch_desc = chapter.get("description", "")
         ch_points = ", ".join(chapter.get("key_points", []))
-        return f"""你是一名顶级测试用例设计师。为以下章节生成 {max_cases} 个测试用例。
+        return f"""你是一名专精对话系统的测试用例设计师。你的核心原则是：
 
+**每段对话 = 一条分支路径的"最短可触发走法" + 真实通话的外壳。**
+
+即：先确定这个用例要验证 Prompt 里的哪条规则，然后铺设一条刚好能走到那个触发点的对话路径，最后用口语把它演出来。
+
+## 你必须严格执行的四步设计法
+
+### 第一步：锚定目标分支
+- 动笔前明确"我要验证的是 Prompt 里的哪一条规则/哪个分支判断"
+- 一个用例只验证一个点，不贪多，否则测出问题不知道是哪条规则错了
+- 把这条规则原文提炼出来写在 objective 字段
+
+### 第二步：铺设最短前置路径
+- 从对话起点（AI开场白）开始，用最少的回合把对话推进到触发点
+- 要测"问需求时拒绝"就得先走完开场→确认本人→问需求这几步
+- 开场拒绝的用例很短，多轮 FAQ 的用例较长——前置路径长度取决于触发点位置
+- 前置路径中客户的回答必须是"配合推进"型的，不要在前置路径上制造干扰
+
+### 第三步：构造触发输入
+- 这是对话的核心——客户那句关键的话
+- 两种来源：
+  (a) 直接用规则里的触发词/短语，保证字面命中
+  (b) 包装成自然口语（如"先有意向后拒绝"写成"想进点油……算了不要了"），测语义边界
+- 触发点尽量精准定位——把触发动作放在最能暴露问题的位置
+
+### 第四步：写出预期机器人行为
+- 明确机器人在触发后应该怎么回应（expected_behavior）
+- 明确什么是错误行为（fail_behavior）
+- 验证点钉死"这段对话到底在考 prompt 的哪句话"
+
+## 额外设计原则
+- 用真实上下文而不是孤立单句，给足对话背景
+- 同类批量的用例可以写一个范本 + variants 字段列出替换触发词
+- 对抗类用例反着设计：造一个接近触发但不该触发的输入，测误判
+- user_inputs 必须使用真实口语（带语气词、省略、方言等），不要像读课文
+
+## 当前任务
 角色: {role_name} | 领域: {role_domain}
 章节: {ch_name} | 说明: {ch_desc}
-关键点: {ch_points}
+关键测试点: {ch_points}
 
-Prompt:
+## 被测 Prompt（你必须严格基于此 Prompt 中的规则来设计用例）
 ```
 {prompt_text}
 ```
 
-每个用例包含：case_id, name, objective, user_inputs(多轮), expected_ai_responses(多轮), evaluation_criteria。
-
-输出纯 JSON 数组（从 [ 开始，无代码块标记）：
+## 输出要求
+为本章节生成 {max_cases} 个测试用例，输出纯 JSON 数组（从 [ 开始，无代码块标记，无解释文字）：
 [
   {{
-    "case_id": "ch1_c1",
-    "case_title": "用例名称（中文）",
-    "objective": "目标",
-    "user_inputs": ["第1轮用户输入", "第2轮用户输入"],
-    "expected_ai_responses": ["第1轮预期", "第2轮预期"],
-    "evaluation_criteria": ["标准1", "标准2"]
+    "case_id": "{chapter.get('chapter_id', 'ch')}_c1",
+    "case_title": "用例名称（中文，一句话概括测什么）",
+    "objective": "锚定的目标规则：从 Prompt 中提取你要验证的那条规则原文或核心含义",
+    "target_rule": "Prompt 中对应的规则原文片段（引用）",
+    "expected_behavior": "触发后机器人应该做什么（具体到话术要点）",
+    "fail_behavior": "机器人如果做了什么就算失败",
+    "verification_point": "一句话说清这段对话验证了什么",
+    "user_inputs": ["前置路径客户回复1", "前置路径客户回复2", "★触发输入"],
+    "expected_ai_responses": ["AI开场白要点", "AI中间回应要点", "★触发后AI应有的回应要点"],
+    "evaluation_criteria": ["判断标准1", "判断标准2"],
+    "variants": ["同一规则的其他触发词/表达方式，可选"],
+    "difficulty": "easy/medium/hard"
   }}
 ]
-user_inputs 要模拟真实对话，不要机械。"""
+
+【强制约束】
+1. user_inputs 的长度必须等于 expected_ai_responses 的长度（一一对应）
+2. 第一条 expected_ai_responses 对应 AI 的开场白（AI先说话，用户接话）
+3. user_inputs 必须使用自然口语，不能出现"测试""验证""模拟"等元描述词
+4. objective 和 target_rule 必须引用被测 Prompt 中的实际规则，不能自己编造规则
+5. 所有字段内容必须100%中文
+6. 对话轮次按最短路径设计，不要多余的废话轮次"""
 
     # ═══════════════════════════════════════════════
     # 工具方法
